@@ -39,6 +39,9 @@
     .lobby-players { display:grid; gap:8px; margin:12px 0; padding:0; list-style:none; }
     .lobby-player { display:flex; justify-content:space-between; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:14px; background:white; }
     .lobby-player-status { color:var(--muted); font-size:12px; }
+    .join-request-actions { display:flex; flex-wrap:wrap; gap:6px; }
+    .join-request-actions button { min-height:34px; padding:0 10px; border-radius:999px; border:1px solid var(--green); background:white; color:var(--green); font-size:12px; font-weight:750; }
+    .join-request-actions .approve-join { background:var(--green); color:white; }
     .lobby-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
     .lobby-note { color:var(--muted); font-size:13px; line-height:1.6; }
     .primary,.secondary { min-height:46px; border-radius:999px; border:1px solid var(--green); font-weight:750; }
@@ -53,9 +56,10 @@
     .room-code { font-size:28px; letter-spacing:.16em; }
     .participants { color:var(--muted); font-size:14px; }
     .stage-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(260px,.45fr); gap:16px; }
-    .stage { min-height:440px; padding:28px; display:flex; flex-direction:column; justify-content:center; text-align:center; background:radial-gradient(circle at top,#dfeadb,#fffefa 68%); }
+    .stage { position:relative; min-height:440px; padding:28px; display:flex; flex-direction:column; justify-content:center; text-align:center; background:radial-gradient(circle at top,#dfeadb,#fffefa 68%); }
     .stage-grid.battle-mode { grid-template-columns:minmax(0,1fr) 310px; }
     .stage.battle-stage { justify-content:flex-start; text-align:left; }
+    .stage.camera-mode.camera-live .lyric-cue { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
     .mode-tabs { display:flex; justify-content:center; gap:8px; margin-bottom:18px; }
     .mode-tab { min-height:38px; padding:0 14px; border:1px solid var(--line); border-radius:999px; background:white; color:var(--muted); font-weight:700; }
     .mode-tab.active { border-color:var(--green); background:var(--green); color:white; }
@@ -73,6 +77,21 @@
     .controls .danger { color:#8a2e25; }
     .mic-meter { display:flex; align-items:center; justify-content:center; gap:8px; width:min(280px,100%); margin:12px auto 0; color:var(--muted); font-size:12px; }
     .mic-meter progress { width:160px; height:10px; accent-color:var(--green); }
+    .camera-preview { width:min(560px,100%); margin:14px auto 0; }
+    .camera-preview[hidden] { display:none; }
+    .camera-preview video { display:block; width:100%; max-height:260px; aspect-ratio:16/9; object-fit:cover; border-radius:16px; background:#17241b; transform:scaleX(-1); }
+    .stage.camera-mode .camera-preview { position:relative; width:min(760px,100%); margin:14px auto 0; overflow:hidden; border-radius:18px; background:#17241b; }
+    .stage.camera-mode .camera-preview video { max-height:none; border-radius:0; }
+    .camera-lyrics-overlay { display:none; position:absolute; inset:0; align-content:end; justify-items:center; padding:24px; background:linear-gradient(transparent 42%,#101810d9); color:white; text-align:center; pointer-events:none; }
+    .stage.camera-mode.camera-live .camera-lyrics-overlay { display:grid; }
+    .camera-lyrics-overlay span { color:#e0edda; font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; }
+    .camera-lyrics-overlay strong { max-width:680px; margin-top:5px; font-size:clamp(22px,4vw,38px); line-height:1.15; text-wrap:balance; text-shadow:0 2px 8px #0008; }
+    .camera-mode-hint { margin:0 auto 14px; color:var(--muted); font-size:13px; line-height:1.5; }
+    .camera-mode-hint[hidden] { display:none; }
+    .camera-device-field { display:flex; align-items:center; justify-content:center; gap:8px; width:min(440px,100%); margin:10px auto 0; color:var(--muted); font-size:12px; font-weight:700; }
+    .camera-device-field[hidden] { display:none; }
+    .camera-device-field select { min-height:38px; min-width:0; max-width:100%; border:1px solid var(--line); border-radius:10px; padding:6px 10px; background:white; color:#17241b; }
+    .camera-note { margin:6px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }
     .player { width:min(560px,100%); margin:16px auto 0; }
     .player audio { width:100%; }
     .transport { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; }
@@ -181,7 +200,11 @@
           </div>
           <h3>Players in this lobby</h3>
           <ul class="lobby-players" id="hostPlayerList" aria-live="polite"></ul>
+          <h3>Join requests</h3>
+          <ul class="lobby-players" id="hostJoinRequests" aria-live="polite"></ul>
           <p class="lobby-note" id="hostLobbyStatus">Share the room code or QR, then start when your players are ready.</p>
+          <p class="lobby-note" id="notificationStatus">Device notifications alert you if a join request waits 3 seconds for approval.</p>
+          <button class="secondary" id="enableJoinNotifications" type="button">Enable device notifications</button>
           <div class="lobby-actions">
             <button class="primary" id="startRoom">Start karaoke</button>
             <button class="secondary" id="copyLobbyInvite">Copy invite</button>
@@ -198,7 +221,7 @@
 
     <section class="role-lobby panel" id="playerLobby" hidden>
       <div class="lobby-heading">
-        <div><p class="eyebrow">Player lobby</p><h2>You’re in the room</h2></div>
+        <div><p class="eyebrow">Player lobby</p><h2 id="playerLobbyTitle">Waiting for approval</h2></div>
         <span class="participants" id="playerLobbyCount">Connecting…</span>
       </div>
       <p>Room <strong class="room-code" id="playerLobbyCode"></strong></p>
@@ -206,9 +229,9 @@
         <label for="playerName">Your display name</label>
         <input id="playerName" maxlength="24" placeholder="Room participant" autocomplete="nickname">
       </div>
-      <p class="lobby-note" id="playerLobbyStatus">Choose a name and let the host know you’re ready. The host starts the karaoke session.</p>
+      <p class="lobby-note" id="playerLobbyStatus">Requesting host approval to join this room.</p>
       <div class="lobby-actions">
-        <button class="primary" id="playerReady">I’m ready</button>
+        <button class="primary" id="playerReady" disabled>Waiting for approval...</button>
         <button class="secondary" id="cancelPlayerLobby">Leave lobby</button>
       </div>
       <p class="lobby-note">Room visibility is limited to tabs on the same browser and device in this static version. Microphone access is only requested when you enable it in the session.</p>
@@ -218,13 +241,16 @@
       <div class="room-header">
         <div><span class="eyebrow" id="roomRoleLabel">Current room</span><div class="room-code" id="roomCode"></div></div>
         <div class="participants" id="participants">1 participant</div>
+        <button class="secondary" id="openHostLobby" type="button" hidden>Review join requests</button>
       </div>
       <div class="stage-grid" id="stageGrid">
         <div class="stage panel" id="stage">
           <div class="mode-tabs" aria-label="MicNight mode">
             <button class="mode-tab active" data-mode="karaoke">Solo karaoke</button>
+            <button class="mode-tab" data-mode="camera">Camera karaoke</button>
             <button class="mode-tab" data-mode="battle">Battle</button>
           </div>
+          <p class="camera-mode-hint" id="cameraModeHint" hidden>Camera karaoke puts the lyrics over your live selfie view for a music-video-style performance. Turn on your camera, then choose the webcam you want from the camera menu.</p>
           <h2 class="song-title" id="songTitle">Keep on Jumping — Demo</h2>
           <div class="lyric-cue">
             <div class="lyric-cue-head"><span>Sing this line</span><span class="battle-round-badge" id="battleRoundBadge">Ready when you are</span></div>
@@ -250,8 +276,18 @@
           </div>
           <div class="controls">
             <button id="micButton">Enable microphone</button>
+            <button id="cameraButton">Turn on camera</button>
           </div>
+          <label class="camera-device-field" id="cameraDeviceField" for="cameraDevice" hidden>
+            <span>Camera</span>
+            <select id="cameraDevice" aria-label="Choose camera device"></select>
+          </label>
           <label class="mic-meter" for="micLevel">Mic level <progress id="micLevel" max="100" value="0"></progress></label>
+          <figure class="camera-preview" id="cameraPreview" hidden>
+            <video id="cameraVideo" autoplay muted playsinline></video>
+            <div class="camera-lyrics-overlay" aria-hidden="true"><span>Sing it to the camera</span><strong id="cameraLyrics">We made this night for everyone</strong></div>
+            <figcaption class="camera-note" id="cameraStatus">Camera preview stays on this device. MicNight does not record or send video.</figcaption>
+          </figure>
           <div class="battle-controls" id="battleControls" hidden>
             <p class="soundcloud-note" id="battleScoreStatus" aria-live="polite">Enable on-device lyric scoring, then sing the MicNight demo lyrics. Recognition uses your browser’s local speech model; MicNight does not upload microphone audio.</p>
             <button class="secondary" id="lyricsScoreButton">Enable on-device lyric scoring</button>
@@ -297,7 +333,7 @@
   <script src="qrcode.min.js"></script>
   <script>
     const $ = (selector) => document.querySelector(selector);
-    const state = { room:"", participant:"", role:"", hostId:"", ready:false, readyPeers:new Set(), mode:"karaoke", solo:false, channel:null, storageListener:null, peers:new Map(), started:false, timer:null, elapsed:0, audio:null, audioSource:"demo", mic:null, scores:{}, battleRound:null, lyricsRecognition:null, soundCloudPlaying:false, backingTimer:null, backingSource:null, fileUrl:null, soundCloudApiPromise:null, soundCloudWidget:null, soundCloudReadyTimer:null };
+    const state = { room:"", participant:"", role:"", hostId:"", ready:false, joinApproved:false, joinRequests:new Map(), joinRequestTimers:new Map(), notificationRegistration:null, readyPeers:new Set(), mode:"karaoke", solo:false, channel:null, storageListener:null, peers:new Map(), started:false, timer:null, elapsed:0, audio:null, audioSource:"demo", mic:null, camera:null, scores:{}, battleRound:null, lyricsRecognition:null, soundCloudPlaying:false, backingTimer:null, backingSource:null, fileUrl:null, soundCloudApiPromise:null, soundCloudWidget:null, soundCloudReadyTimer:null };
     const lyrics = [
       [0,"We made this night for everyone"],
       [8,"Step up close and sing it proud"],
@@ -333,6 +369,7 @@
       state.role = role;
       state.solo = solo;
       state.participant = randomParticipant();
+      state.joinApproved = role !== "player";
       $("#singerName").value = role === "host" ? $("#hostName").value.trim() : $("#playerName").value.trim();
       state.hostId = "";
       state.ready = false;
@@ -360,11 +397,13 @@
     function enterRoom(room) {
       if (!initializeRoom(room, "player")) return;
       $("#playerLobbyCode").textContent = state.room;
-      $("#playerLobbyStatus").textContent = "Choose a name and let the host know you’re ready. The host starts the karaoke session.";
-      $("#playerReady").disabled = false;
+      $("#playerLobbyTitle").textContent = "Waiting for approval";
+      $("#playerLobbyStatus").textContent = "Request sent. Waiting for the host to approve you.";
+      $("#playerReady").textContent = "Waiting for approval...";
+      $("#playerReady").disabled = true;
       showScreen("player");
       renderScores();
-      broadcast({ type:"join", name:$("#playerName").value.trim() || "Room participant", role:"player" });
+      broadcast({ type:"join-request", name:$("#playerName").value.trim() || "Room participant" });
       renderQr();
     }
 
@@ -373,17 +412,25 @@
       $("#hostLobbyCode").textContent = state.room;
       renderHostLobby();
       showScreen("host");
+      requestDeviceNotifications();
     }
 
     function startRoomSession() {
+      if (state.role === "host" && state.joinRequests.size) {
+        $("#hostLobbyStatus").textContent = "Approve or deny all join requests before starting.";
+        return;
+      }
       if (state.role === "host" && !state.solo) broadcast({ type:"begin" });
       $("#roomRoleLabel").textContent = state.solo ? "Current session" : state.role === "host" ? "Host session" : "Player session";
       showScreen("room");
+      updateHostLobbyButton();
       status(state.solo ? "Solo session ready. Your session stays on this device." : "Karaoke session started. Microphone and audio stay on your device.");
     }
 
     function returnToLobby() {
       broadcast({ type:"leave" });
+      stopCamera();
+      clearJoinRequestTimers();
       if (state.channel) state.channel.close();
       if (state.storageListener) window.removeEventListener("storage", state.storageListener);
       state.channel = null;
@@ -394,6 +441,8 @@
       state.peers.clear();
       state.readyPeers.clear();
       state.ready = false;
+      state.joinApproved = false;
+      state.joinRequests.clear();
       history.replaceState({}, "", location.pathname);
       showScreen("home");
     }
@@ -425,8 +474,134 @@
       } catch {}
     }
 
+    async function requestDeviceNotifications() {
+      const button = $("#enableJoinNotifications");
+      if (!("Notification" in window)) {
+        $("#notificationStatus").textContent = "This browser does not support device notifications.";
+        button.hidden = true;
+        return;
+      }
+      try {
+        const permission = Notification.permission === "default"
+          ? await Notification.requestPermission()
+          : Notification.permission;
+        if (permission !== "granted") {
+          $("#notificationStatus").textContent = permission === "denied"
+            ? "Notifications are blocked. Allow them in this site's browser settings to get join alerts."
+            : "Notifications were not enabled. You can enable them here to get join alerts.";
+          button.hidden = false;
+          return;
+        }
+        if ("serviceWorker" in navigator) {
+          state.notificationRegistration = await navigator.serviceWorker.register("sw.js");
+          await navigator.serviceWorker.ready;
+        }
+        $("#notificationStatus").textContent = "Device alerts are on. A pending join request triggers an alert after 3 seconds.";
+        button.hidden = true;
+      } catch (error) {
+        $("#notificationStatus").textContent = "Device notifications could not be enabled: " + error.message;
+        button.hidden = false;
+      }
+    }
+
+    function clearJoinRequestTimer(participant) {
+      const timer = state.joinRequestTimers.get(participant);
+      if (timer) clearTimeout(timer);
+      state.joinRequestTimers.delete(participant);
+    }
+
+    function clearJoinRequestTimers() {
+      for (const timer of state.joinRequestTimers.values()) clearTimeout(timer);
+      state.joinRequestTimers.clear();
+    }
+
+    async function notifyHostOfJoinRequest(participant) {
+      const request = state.joinRequests.get(participant);
+      if (!request || request.notified) return;
+      request.notified = true;
+      const message = request.name + " is waiting for approval to join room " + state.room + ".";
+      $("#hostLobbyStatus").textContent = message;
+      if (!("Notification" in window) || Notification.permission !== "granted") {
+        $("#notificationStatus").textContent = "A player is waiting, but device notifications are not enabled.";
+        return;
+      }
+      try {
+        if ("serviceWorker" in navigator) {
+          const registration = state.notificationRegistration || await navigator.serviceWorker.ready;
+          if (registration) {
+            await registration.showNotification("MicNight join request", {
+              body:message,
+              tag:"micnight-join-" + state.room + "-" + participant,
+              data:{ room:state.room, participant }
+            });
+            return;
+          }
+        }
+        new Notification("MicNight join request", { body:message, tag:"micnight-join-" + state.room + "-" + participant });
+      } catch (error) {
+        $("#notificationStatus").textContent = "A player is waiting. Device alert failed: " + error.message;
+      }
+    }
+
+    function approveJoin(participant) {
+      const request = state.joinRequests.get(participant);
+      if (!request) return;
+      clearJoinRequestTimer(participant);
+      state.joinRequests.delete(participant);
+      state.peers.set(participant, request.name);
+      broadcast({ type:"join-response", recipient:participant, approved:true, hostName:$("#singerName").value.trim() || "Host" });
+      renderHostLobby();
+      updateParticipants();
+    }
+
+    function denyJoin(participant) {
+      if (!state.joinRequests.has(participant)) return;
+      clearJoinRequestTimer(participant);
+      state.joinRequests.delete(participant);
+      broadcast({ type:"join-response", recipient:participant, approved:false });
+      renderHostLobby();
+    }
+
     function receive(message) {
       if (!message || message.sender === state.participant) return;
+      if (message.type === "join-request") {
+        if (state.role !== "host" || state.peers.has(message.sender)) return;
+        const request = state.joinRequests.get(message.sender);
+        if (request) {
+          request.name = message.name || request.name;
+        } else {
+          state.joinRequests.set(message.sender, { name:message.name || "Room participant", notified:false });
+          state.joinRequestTimers.set(message.sender, setTimeout(() => notifyHostOfJoinRequest(message.sender), 3000));
+        }
+        broadcast({ type:"presence", name:$("#singerName").value.trim() || "Host", role:"host" });
+        renderHostLobby();
+        updateHostLobbyButton();
+        return;
+      }
+      if (message.type === "join-response") {
+        if (state.role !== "player" || message.recipient !== state.participant || message.sender !== state.hostId) return;
+        state.hostId = message.sender;
+        if (message.approved) {
+          state.joinApproved = true;
+          state.peers.set(message.sender, message.hostName || "Host");
+          $("#playerLobbyTitle").textContent = "You’re in the room";
+          $("#playerLobbyStatus").textContent = "The host approved your request. Mark yourself ready to join the singers.";
+          $("#playerReady").textContent = "I’m ready";
+          $("#playerReady").disabled = false;
+          broadcast({ type:"join", name:$("#playerName").value.trim() || "Room participant", role:"player" });
+        } else {
+          state.joinApproved = false;
+          $("#playerLobbyTitle").textContent = "Request declined";
+          $("#playerLobbyStatus").textContent = "The host declined this request. You can ask to join again.";
+          $("#playerReady").textContent = "Request to join again";
+          $("#playerReady").disabled = false;
+        }
+        updateParticipants();
+        return;
+      }
+      if (state.role === "player" && !state.joinApproved &&
+          !(message.type === "presence" && message.role === "host") && message.type !== "leave") return;
+      if (state.role === "host" && !state.peers.has(message.sender) && message.type !== "leave") return;
       if (message.type === "join") {
         state.peers.set(message.sender, message.name || "Room participant");
         updateParticipants();
@@ -441,6 +616,8 @@
       } else if (message.type === "leave") {
         state.peers.delete(message.sender);
         state.readyPeers.delete(message.sender);
+        state.joinRequests.delete(message.sender);
+        clearJoinRequestTimer(message.sender);
         if (message.sender === state.hostId) {
           state.hostId = "";
           if (state.role === "player" && !$("#playerLobby").hidden) {
@@ -448,10 +625,10 @@
           }
         }
         updateParticipants();
-      } else if (message.type === "begin" && state.role === "player") {
+      } else if (message.type === "begin" && state.role === "player" && state.joinApproved) {
         startRoomSession();
       } else if (message.type === "mode") {
-        if (message.mode === "karaoke" || message.mode === "battle") setMode(message.mode, false);
+        if (message.mode === "karaoke" || message.mode === "camera" || message.mode === "battle") setMode(message.mode, false);
       } else if (message.type === "score") {
         const score = Number(message.score);
         if (Number.isFinite(score) && score >= 0 && score <= 100) {
@@ -473,9 +650,22 @@
       const count = 1 + state.peers.size;
       $("#participants").textContent = count + (count === 1 ? " participant" : " participants");
       $("#hostLobbyCount").textContent = count + (count === 1 ? " participant" : " participants");
-      $("#playerLobbyCount").textContent = state.hostId ? "Host connected" : "Waiting for host";
+      $("#playerLobbyCount").textContent = state.role === "player" && !state.joinApproved
+        ? "Waiting for approval"
+        : state.hostId ? "Host connected" : "Waiting for host";
       if (state.role === "host") renderHostLobby();
       renderScores();
+      updateHostLobbyButton();
+    }
+
+    function updateHostLobbyButton() {
+      const button = $("#openHostLobby");
+      const inSession = !$("#room").hidden;
+      button.hidden = state.role !== "host" || !inSession;
+      button.textContent = state.joinRequests.size
+        ? "Review join requests (" + state.joinRequests.size + ")"
+        : "Host lobby";
+      if (state.role === "host") $("#startRoom").disabled = state.joinRequests.size > 0;
     }
 
     function renderHostLobby() {
@@ -503,19 +693,50 @@
         list.appendChild(player);
       }
       const playerCount = state.peers.size;
-      if (!playerCount) {
+      if (!playerCount && !state.joinRequests.size) {
         const waiting = document.createElement("li");
         waiting.className = "lobby-empty-state";
-        waiting.textContent = "Waiting for players to join. Share the room code or QR invite.";
+        waiting.textContent = "No join requests yet. Waiting for players to join.";
         list.appendChild(waiting);
-        $("#hostLobbyStatus").textContent = "No players have joined yet. Keep this lobby open while they connect.";
-        return;
+      }
+      const requestList = $("#hostJoinRequests");
+      requestList.replaceChildren();
+      for (const [id, request] of state.joinRequests) {
+        const row = document.createElement("li");
+        row.className = "lobby-player";
+        const label = document.createElement("strong");
+        label.textContent = request.name;
+        const actions = document.createElement("span");
+        actions.className = "join-request-actions";
+        for (const [action, text] of [["approve", "Approve"], ["deny", "Deny"]]) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.action = action;
+          button.dataset.participant = id;
+          button.textContent = text;
+          if (action === "approve") button.classList.add("approve-join");
+          actions.appendChild(button);
+        }
+        row.append(label, actions);
+        requestList.appendChild(row);
+      }
+      if (!state.joinRequests.size) {
+        const empty = document.createElement("li");
+        empty.className = "lobby-empty-state";
+        empty.textContent = "No join requests waiting for approval.";
+        requestList.appendChild(empty);
       }
       const readyCount = [...state.readyPeers].filter(id => state.peers.has(id)).length;
       const notReadyCount = playerCount - readyCount;
-      $("#hostLobbyStatus").textContent = playerCount + (playerCount === 1 ? " player joined. " : " players joined. ") +
+      const statusParts = [];
+      if (!playerCount) statusParts.push("No players have been approved yet.");
+      else statusParts.push(playerCount + (playerCount === 1 ? " player joined. " : " players joined. ") +
         (readyCount ? readyCount + " ready. " : "") +
-        (notReadyCount ? notReadyCount + " waiting to join." : "Everyone is ready to sing.");
+        (notReadyCount ? notReadyCount + " waiting to join." : "Everyone is ready to sing."));
+      if (state.joinRequests.size) statusParts.push(state.joinRequests.size + (state.joinRequests.size === 1 ? " join request awaiting approval." : " join requests awaiting approval."));
+      if (!playerCount && state.joinRequests.size) statusParts[0] += " Review requests before starting.";
+      $("#hostLobbyStatus").textContent = statusParts.join(" ");
+      updateHostLobbyButton();
     }
 
     function status(text) {
@@ -536,15 +757,24 @@
         finishBattleRound();
         stopLyricsRecognition();
       }
+      if (state.mode === "camera" && mode !== "camera") stopCamera();
       state.mode = mode;
       document.querySelectorAll(".mode-tab").forEach(button => button.classList.toggle("active", button.dataset.mode === mode));
       $("#stageGrid").classList.toggle("battle-mode", mode === "battle");
       $("#stage").classList.toggle("battle-stage", mode === "battle");
+      $("#stage").classList.toggle("camera-mode", mode === "camera");
+      $("#stage").classList.toggle("camera-live", mode === "camera" && !!state.camera);
+      $("#cameraModeHint").hidden = mode !== "camera";
       $("#battle").classList.toggle("active", mode === "battle");
       $("#battleControls").hidden = mode !== "battle";
       renderScores();
       if (mode === "battle" && (state.started || state.soundCloudPlaying)) startBattleRound();
       if (sync) broadcast({ type:"mode", mode });
+    }
+
+    function setCurrentLyrics(text) {
+      $("#lyrics").textContent = text;
+      $("#cameraLyrics").textContent = text;
     }
 
     function createAudioContext() {
@@ -608,7 +838,7 @@
       state.timer = setInterval(() => {
         if (!$("#audioPlayer").src) state.elapsed++;
         const line = [...lyrics].reverse().find(item => state.elapsed >= item[0]);
-        if (line) $("#lyrics").textContent = line[1];
+        if (line) setCurrentLyrics(line[1]);
         if (state.elapsed >= 64) stopSong(sync);
       }, 1000);
       status(state.mode === "battle" ? "Battle round started." : "Karaoke started.");
@@ -638,7 +868,7 @@
       finishBattleRound();
       state.elapsed = 0;
       if ($("#audioPlayer").src) $("#audioPlayer").currentTime = 0;
-      $("#lyrics").textContent = "We made this night for everyone";
+      setCurrentLyrics("We made this night for everyone");
       $("#startSong").disabled = false;
       $("#pauseSong").disabled = true;
       status("Stopped.");
@@ -689,6 +919,133 @@
       } catch (error) {
         if (stream) stream.getTracks().forEach(track => track.stop());
         status(error.name === "NotAllowedError" ? "Microphone permission was not granted." : "Microphone could not be started in this browser.");
+      }
+    }
+
+    function stopCamera() {
+      const wasActive = !!state.camera;
+      if (state.camera) state.camera.getTracks().forEach(track => track.stop());
+      state.camera = null;
+      $("#cameraVideo").srcObject = null;
+      $("#cameraPreview").hidden = true;
+      $("#cameraDeviceField").hidden = true;
+      $("#stage").classList.remove("camera-live");
+      $("#cameraButton").textContent = "Turn on camera";
+      if (wasActive) status("Camera turned off.");
+    }
+
+    function cameraErrorMessage(error) {
+      if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
+        return "Camera permission was not granted. Allow camera access in your browser settings to use the preview.";
+      }
+      if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
+        return "No camera was found on this device.";
+      }
+      if (error.name === "NotReadableError" || error.name === "TrackStartError") {
+        return "The camera is busy or could not be started. Close other apps using it and try again.";
+      }
+      return error.message || "The camera could not be started.";
+    }
+
+    async function refreshCameraDevices(activeDeviceId) {
+      if (!navigator.mediaDevices.enumerateDevices) return null;
+      let cameras;
+      try {
+        cameras = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "videoinput");
+      } catch (error) {
+        return "Camera is on, but the device list could not be loaded: " + cameraErrorMessage(error);
+      }
+      const select = $("#cameraDevice");
+      select.replaceChildren();
+      const defaultOption = document.createElement("option");
+      defaultOption.value = "";
+      defaultOption.textContent = "System default camera";
+      select.appendChild(defaultOption);
+      cameras.forEach((camera, index) => {
+        const option = document.createElement("option");
+        option.value = camera.deviceId;
+        option.textContent = camera.label || "Camera " + (index + 1);
+        select.appendChild(option);
+      });
+      if (activeDeviceId && !cameras.some(camera => camera.deviceId === activeDeviceId)) {
+        const option = document.createElement("option");
+        option.value = activeDeviceId;
+        option.textContent = "Current camera";
+        select.appendChild(option);
+      }
+      select.value = activeDeviceId || "";
+      $("#cameraDeviceField").hidden = cameras.length < 2;
+      return null;
+    }
+
+    async function toggleCamera() {
+      if (state.camera) {
+        stopCamera();
+        status("Camera turned off.");
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        status("Camera access is unavailable. Open MicNight over HTTPS in a supported browser.");
+        return;
+      }
+      $("#cameraButton").disabled = true;
+      let stream;
+      try {
+        const deviceId = $("#cameraDevice").value;
+        const videoConstraint = deviceId ? { deviceId:{ exact:deviceId } } : true;
+        stream = await navigator.mediaDevices.getUserMedia({ video:videoConstraint, audio:false });
+        const video = $("#cameraVideo");
+        video.srcObject = stream;
+        await video.play();
+        state.camera = stream;
+        $("#cameraPreview").hidden = false;
+        const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId || deviceId;
+        const deviceListError = await refreshCameraDevices(activeDeviceId);
+        $("#stage").classList.toggle("camera-live", state.mode === "camera");
+        $("#cameraButton").textContent = "Turn off camera";
+        const selected = $("#cameraDevice").selectedOptions[0]?.textContent || "System default camera";
+        status(deviceListError || "Camera preview is on this device using " + selected + ". Video is not recorded or sent.");
+      } catch (error) {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        $("#cameraVideo").srcObject = null;
+        status(cameraErrorMessage(error));
+      } finally {
+        $("#cameraButton").disabled = false;
+      }
+    }
+
+    async function changeCameraDevice() {
+      if (!state.camera) return;
+      const deviceId = $("#cameraDevice").value;
+      const previousStream = state.camera;
+      previousStream.getTracks().forEach(track => track.stop());
+      state.camera = null;
+      $("#cameraVideo").srcObject = null;
+      $("#cameraButton").disabled = true;
+      $("#cameraDevice").disabled = true;
+      let stream;
+      try {
+        const videoConstraint = deviceId ? { deviceId:{ exact:deviceId } } : true;
+        stream = await navigator.mediaDevices.getUserMedia({ video:videoConstraint, audio:false });
+        const video = $("#cameraVideo");
+        video.srcObject = stream;
+        await video.play();
+        state.camera = stream;
+        const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId || deviceId;
+        const deviceListError = await refreshCameraDevices(activeDeviceId);
+        $("#stage").classList.toggle("camera-live", state.mode === "camera");
+        const selected = $("#cameraDevice").selectedOptions[0]?.textContent || "System default camera";
+        status(deviceListError || "Using " + selected + ". Camera video stays on this device and is not recorded or sent.");
+      } catch (error) {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        $("#cameraVideo").srcObject = null;
+        $("#cameraPreview").hidden = true;
+        $("#stage").classList.remove("camera-live");
+        $("#cameraButton").textContent = "Turn on camera";
+        status(cameraErrorMessage(error));
+      } finally {
+        $("#cameraButton").disabled = false;
+        $("#cameraDevice").disabled = false;
       }
     }
 
@@ -955,15 +1312,34 @@
     $("#joinRoom").addEventListener("click", () => enterRoom($("#roomInput").value));
     $("#roomInput").addEventListener("input", event => event.target.value = event.target.value.toUpperCase().replace(/[^A-Z2-9]/g,""));
     $("#startRoom").addEventListener("click", startRoomSession);
+    $("#openHostLobby").addEventListener("click", () => {
+      renderHostLobby();
+      showScreen("host");
+    });
     $("#cancelHostLobby").addEventListener("click", returnToLobby);
     $("#cancelPlayerLobby").addEventListener("click", returnToLobby);
     $("#playerReady").addEventListener("click", () => {
+      if (!state.joinApproved) {
+        $("#playerLobbyTitle").textContent = "Waiting for approval";
+        $("#playerReady").disabled = true;
+        $("#playerReady").textContent = "Waiting for approval...";
+        $("#playerLobbyStatus").textContent = "Request sent. Waiting for the host to approve you.";
+        broadcast({ type:"join-request", name:$("#playerName").value.trim() || "Room participant" });
+        return;
+      }
       state.ready = true;
       $("#singerName").value = $("#playerName").value.trim() || "Room participant";
       $("#playerReady").disabled = true;
       $("#playerLobbyStatus").textContent = "You’re marked ready. Waiting for the host to start.";
       broadcast({ type:"presence", name:$("#singerName").value, role:"player" });
       broadcast({ type:"ready" });
+    });
+    $("#enableJoinNotifications").addEventListener("click", requestDeviceNotifications);
+    $("#hostJoinRequests").addEventListener("click", event => {
+      const button = event.target.closest("button[data-action][data-participant]");
+      if (!button) return;
+      if (button.dataset.action === "approve") approveJoin(button.dataset.participant);
+      else if (button.dataset.action === "deny") denyJoin(button.dataset.participant);
     });
     $("#hostName").addEventListener("change", () => {
       $("#singerName").value = $("#hostName").value.trim() || "Host";
@@ -972,7 +1348,11 @@
     });
     $("#playerName").addEventListener("change", () => {
       $("#singerName").value = $("#playerName").value.trim() || "Room participant";
-      if (state.room) broadcast({ type:"presence", name:$("#singerName").value, role:"player" });
+      if (state.room && !state.joinApproved) {
+        broadcast({ type:"join-request", name:$("#singerName").value });
+      } else if (state.room) {
+        broadcast({ type:"presence", name:$("#singerName").value, role:"player" });
+      }
     });
     $("#copyLobbyInvite").addEventListener("click", async () => {
       try {
@@ -995,6 +1375,8 @@
     $("#pauseSong").addEventListener("click", () => pauseSong());
     $("#stopSong").addEventListener("click", () => stopSong());
     $("#micButton").addEventListener("click", enableMic);
+    $("#cameraButton").addEventListener("click", toggleCamera);
+    $("#cameraDevice").addEventListener("change", changeCameraDevice);
     $("#lyricsScoreButton").addEventListener("click", toggleLyricsRecognition);
     $("#submitScore").addEventListener("click", () => {
       const score = Number($("#scoreRange").value);
@@ -1035,7 +1417,7 @@
         audio.hidden = true;
         state.audioSource = "demo";
         $("#songTitle").textContent = "Keep on Jumping — Demo";
-        $("#lyrics").textContent = lyrics[0][1];
+        setCurrentLyrics(lyrics[0][1]);
         $("#trackStatus").textContent = "Original demo backing · no licensed catalog required";
         $("#restoreDemo").hidden = true;
         return;
@@ -1047,7 +1429,7 @@
       $("#songTitle").textContent = file.name.replace(/\.[^.]+$/, "");
       $("#trackStatus").textContent = "Playing your local file. It is not uploaded or shared.";
       state.elapsed = 0;
-      $("#lyrics").textContent = lyrics[0][1];
+      setCurrentLyrics(lyrics[0][1]);
       $("#restoreDemo").hidden = true;
     });
     function getSoundCloudUrl(value) {
@@ -1167,7 +1549,7 @@
           }
         }, 15000);
         $("#songTitle").textContent = "SoundCloud selection";
-        $("#lyrics").textContent = "Lyrics for SoundCloud tracks are not displayed in MicNight.";
+        setCurrentLyrics("Lyrics for SoundCloud tracks are not displayed in MicNight.");
         $("#restoreDemo").hidden = false;
       } catch (error) {
         state.soundCloudApiPromise = null;
@@ -1192,7 +1574,7 @@
       state.audioSource = "demo";
       state.elapsed = 0;
       $("#songTitle").textContent = "Keep on Jumping — Demo";
-      $("#lyrics").textContent = lyrics[0][1];
+      setCurrentLyrics(lyrics[0][1]);
       $("#trackStatus").textContent = "Original demo backing · no licensed catalog required";
       $("#loadSoundCloud").disabled = !getSoundCloudUrl($("#soundcloudUrl").value);
       status("Original demo track ready.");
@@ -1200,7 +1582,7 @@
     $("#audioPlayer").addEventListener("timeupdate", () => {
       state.elapsed = $("#audioPlayer").currentTime;
       const line = [...lyrics].reverse().find(item => state.elapsed >= item[0]);
-      if (line) $("#lyrics").textContent = line[1];
+      if (line) setCurrentLyrics(line[1]);
     });
     $("#audioPlayer").addEventListener("play", () => {
       if (state.started) return;
@@ -1217,8 +1599,10 @@
     $("#audioPlayer").addEventListener("ended", () => stopSong());
     window.addEventListener("beforeunload", () => {
       if (state.room && !state.solo) broadcast({ type:"leave" });
+      clearJoinRequestTimers();
       stopBackingTrack();
       if (state.mic) state.mic.stream.getTracks().forEach(track => track.stop());
+      if (state.camera) state.camera.getTracks().forEach(track => track.stop());
       if (state.fileUrl) URL.revokeObjectURL(state.fileUrl);
       if (state.channel) state.channel.close();
     });
