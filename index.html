@@ -916,12 +916,14 @@
     }
 
     function stopCamera() {
+      const wasActive = !!state.camera;
       if (state.camera) state.camera.getTracks().forEach(track => track.stop());
       state.camera = null;
       $("#cameraVideo").srcObject = null;
       $("#cameraPreview").hidden = true;
       $("#stage").classList.remove("camera-live");
       $("#cameraButton").textContent = "Turn on camera";
+      if (wasActive) status("Camera turned off.");
     }
 
     async function toggleCamera() {
