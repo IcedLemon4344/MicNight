@@ -56,9 +56,10 @@
     .room-code { font-size:28px; letter-spacing:.16em; }
     .participants { color:var(--muted); font-size:14px; }
     .stage-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(260px,.45fr); gap:16px; }
-    .stage { min-height:440px; padding:28px; display:flex; flex-direction:column; justify-content:center; text-align:center; background:radial-gradient(circle at top,#dfeadb,#fffefa 68%); }
+    .stage { position:relative; min-height:440px; padding:28px; display:flex; flex-direction:column; justify-content:center; text-align:center; background:radial-gradient(circle at top,#dfeadb,#fffefa 68%); }
     .stage-grid.battle-mode { grid-template-columns:minmax(0,1fr) 310px; }
     .stage.battle-stage { justify-content:flex-start; text-align:left; }
+    .stage.camera-mode.camera-live .lyric-cue { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
     .mode-tabs { display:flex; justify-content:center; gap:8px; margin-bottom:18px; }
     .mode-tab { min-height:38px; padding:0 14px; border:1px solid var(--line); border-radius:999px; background:white; color:var(--muted); font-weight:700; }
     .mode-tab.active { border-color:var(--green); background:var(--green); color:white; }
@@ -79,6 +80,14 @@
     .camera-preview { width:min(560px,100%); margin:14px auto 0; }
     .camera-preview[hidden] { display:none; }
     .camera-preview video { display:block; width:100%; max-height:260px; aspect-ratio:16/9; object-fit:cover; border-radius:16px; background:#17241b; transform:scaleX(-1); }
+    .stage.camera-mode .camera-preview { position:relative; width:min(760px,100%); margin:14px auto 0; overflow:hidden; border-radius:18px; background:#17241b; }
+    .stage.camera-mode .camera-preview video { max-height:none; border-radius:0; }
+    .camera-lyrics-overlay { display:none; position:absolute; inset:0; align-content:end; justify-items:center; padding:24px; background:linear-gradient(transparent 42%,#101810d9); color:white; text-align:center; pointer-events:none; }
+    .stage.camera-mode.camera-live .camera-lyrics-overlay { display:grid; }
+    .camera-lyrics-overlay span { color:#e0edda; font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; }
+    .camera-lyrics-overlay strong { max-width:680px; margin-top:5px; font-size:clamp(22px,4vw,38px); line-height:1.15; text-wrap:balance; text-shadow:0 2px 8px #0008; }
+    .camera-mode-hint { margin:0 auto 14px; color:var(--muted); font-size:13px; line-height:1.5; }
+    .camera-mode-hint[hidden] { display:none; }
     .camera-note { margin:6px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }
     .player { width:min(560px,100%); margin:16px auto 0; }
     .player audio { width:100%; }
@@ -235,8 +244,10 @@
         <div class="stage panel" id="stage">
           <div class="mode-tabs" aria-label="MicNight mode">
             <button class="mode-tab active" data-mode="karaoke">Solo karaoke</button>
+            <button class="mode-tab" data-mode="camera">Camera karaoke</button>
             <button class="mode-tab" data-mode="battle">Battle</button>
           </div>
+          <p class="camera-mode-hint" id="cameraModeHint" hidden>Camera karaoke puts the lyrics over your live selfie view for a music-video-style performance. Turn on your camera when you’re ready.</p>
           <h2 class="song-title" id="songTitle">Keep on Jumping — Demo</h2>
           <div class="lyric-cue">
             <div class="lyric-cue-head"><span>Sing this line</span><span class="battle-round-badge" id="battleRoundBadge">Ready when you are</span></div>
@@ -267,6 +278,7 @@
           <label class="mic-meter" for="micLevel">Mic level <progress id="micLevel" max="100" value="0"></progress></label>
           <figure class="camera-preview" id="cameraPreview" hidden>
             <video id="cameraVideo" autoplay muted playsinline></video>
+            <div class="camera-lyrics-overlay" aria-hidden="true"><span>Sing it to the camera</span><strong id="cameraLyrics">We made this night for everyone</strong></div>
             <figcaption class="camera-note" id="cameraStatus">Camera preview stays on this device. MicNight does not record or send video.</figcaption>
           </figure>
           <div class="battle-controls" id="battleControls" hidden>
@@ -609,7 +621,7 @@
       } else if (message.type === "begin" && state.role === "player" && state.joinApproved) {
         startRoomSession();
       } else if (message.type === "mode") {
-        if (message.mode === "karaoke" || message.mode === "battle") setMode(message.mode, false);
+        if (message.mode === "karaoke" || message.mode === "camera" || message.mode === "battle") setMode(message.mode, false);
       } else if (message.type === "score") {
         const score = Number(message.score);
         if (Number.isFinite(score) && score >= 0 && score <= 100) {
@@ -738,15 +750,24 @@
         finishBattleRound();
         stopLyricsRecognition();
       }
+      if (state.mode === "camera" && mode !== "camera") stopCamera();
       state.mode = mode;
       document.querySelectorAll(".mode-tab").forEach(button => button.classList.toggle("active", button.dataset.mode === mode));
       $("#stageGrid").classList.toggle("battle-mode", mode === "battle");
       $("#stage").classList.toggle("battle-stage", mode === "battle");
+      $("#stage").classList.toggle("camera-mode", mode === "camera");
+      $("#stage").classList.toggle("camera-live", mode === "camera" && !!state.camera);
+      $("#cameraModeHint").hidden = mode !== "camera";
       $("#battle").classList.toggle("active", mode === "battle");
       $("#battleControls").hidden = mode !== "battle";
       renderScores();
       if (mode === "battle" && (state.started || state.soundCloudPlaying)) startBattleRound();
       if (sync) broadcast({ type:"mode", mode });
+    }
+
+    function setCurrentLyrics(text) {
+      $("#lyrics").textContent = text;
+      $("#cameraLyrics").textContent = text;
     }
 
     function createAudioContext() {
@@ -810,7 +831,7 @@
       state.timer = setInterval(() => {
         if (!$("#audioPlayer").src) state.elapsed++;
         const line = [...lyrics].reverse().find(item => state.elapsed >= item[0]);
-        if (line) $("#lyrics").textContent = line[1];
+        if (line) setCurrentLyrics(line[1]);
         if (state.elapsed >= 64) stopSong(sync);
       }, 1000);
       status(state.mode === "battle" ? "Battle round started." : "Karaoke started.");
@@ -840,7 +861,7 @@
       finishBattleRound();
       state.elapsed = 0;
       if ($("#audioPlayer").src) $("#audioPlayer").currentTime = 0;
-      $("#lyrics").textContent = "We made this night for everyone";
+      setCurrentLyrics("We made this night for everyone");
       $("#startSong").disabled = false;
       $("#pauseSong").disabled = true;
       status("Stopped.");
@@ -899,6 +920,7 @@
       state.camera = null;
       $("#cameraVideo").srcObject = null;
       $("#cameraPreview").hidden = true;
+      $("#stage").classList.remove("camera-live");
       $("#cameraButton").textContent = "Turn on camera";
     }
 
@@ -920,6 +942,7 @@
         await video.play();
         state.camera = stream;
         $("#cameraPreview").hidden = false;
+        $("#stage").classList.toggle("camera-live", state.mode === "camera");
         $("#cameraButton").textContent = "Turn off camera";
         status("Camera preview is on this device only. Video is not recorded or sent.");
       } catch (error) {
@@ -1303,7 +1326,7 @@
         audio.hidden = true;
         state.audioSource = "demo";
         $("#songTitle").textContent = "Keep on Jumping — Demo";
-        $("#lyrics").textContent = lyrics[0][1];
+        setCurrentLyrics(lyrics[0][1]);
         $("#trackStatus").textContent = "Original demo backing · no licensed catalog required";
         $("#restoreDemo").hidden = true;
         return;
@@ -1315,7 +1338,7 @@
       $("#songTitle").textContent = file.name.replace(/\.[^.]+$/, "");
       $("#trackStatus").textContent = "Playing your local file. It is not uploaded or shared.";
       state.elapsed = 0;
-      $("#lyrics").textContent = lyrics[0][1];
+      setCurrentLyrics(lyrics[0][1]);
       $("#restoreDemo").hidden = true;
     });
     function getSoundCloudUrl(value) {
@@ -1435,7 +1458,7 @@
           }
         }, 15000);
         $("#songTitle").textContent = "SoundCloud selection";
-        $("#lyrics").textContent = "Lyrics for SoundCloud tracks are not displayed in MicNight.";
+        setCurrentLyrics("Lyrics for SoundCloud tracks are not displayed in MicNight.");
         $("#restoreDemo").hidden = false;
       } catch (error) {
         state.soundCloudApiPromise = null;
@@ -1460,7 +1483,7 @@
       state.audioSource = "demo";
       state.elapsed = 0;
       $("#songTitle").textContent = "Keep on Jumping — Demo";
-      $("#lyrics").textContent = lyrics[0][1];
+      setCurrentLyrics(lyrics[0][1]);
       $("#trackStatus").textContent = "Original demo backing · no licensed catalog required";
       $("#loadSoundCloud").disabled = !getSoundCloudUrl($("#soundcloudUrl").value);
       status("Original demo track ready.");
@@ -1468,7 +1491,7 @@
     $("#audioPlayer").addEventListener("timeupdate", () => {
       state.elapsed = $("#audioPlayer").currentTime;
       const line = [...lyrics].reverse().find(item => state.elapsed >= item[0]);
-      if (line) $("#lyrics").textContent = line[1];
+      if (line) setCurrentLyrics(line[1]);
     });
     $("#audioPlayer").addEventListener("play", () => {
       if (state.started) return;
