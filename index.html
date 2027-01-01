@@ -100,7 +100,9 @@
     .battle-heading h3 { margin:0; font-size:20px; }
     .battle-heading .eyebrow { margin-bottom:4px; }
     .battle-player-count { color:var(--muted); font-size:13px; font-weight:700; }
-    .battle-players { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+    .battle-players { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); gap:10px; }
+    .battle-join-status { margin:12px 0 0; padding:12px 14px; border:1px dashed #b8c8b6; border-radius:14px; color:var(--muted); background:#ffffffa8; font-size:13px; line-height:1.5; }
+    .lobby-empty-state { padding:14px; border:1px dashed #b8c8b6; border-radius:14px; color:var(--muted); background:#ffffffa8; font-size:13px; line-height:1.5; }
     .battle-player { min-width:0; padding:14px; border:1px solid var(--line); border-radius:16px; background:white; box-shadow:0 8px 20px #193e2a08; }
     .battle-player.is-you { border-color:#9abda2; background:linear-gradient(145deg,#f1f7ed,#fffefa 74%); }
     .battle-player.is-open { display:grid; align-content:center; min-height:150px; border-style:dashed; color:var(--muted); background:#ffffff80; }
@@ -135,13 +137,7 @@
     @media(max-width:600px) {
       .stage.battle-stage { padding:20px 16px; }
       .lobby-invite { flex-direction:column; text-align:center; }
-      .battle-players { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .battle-player:last-child:nth-child(odd) { grid-column:1/-1; }
       .stage.battle-stage .lyric-cue { padding:14px 16px; }
-    }
-    @media(max-width:380px) {
-      .battle-players { grid-template-columns:1fr; }
-      .battle-player:last-child:nth-child(odd) { grid-column:auto; }
     }
   </style>
 </head>
@@ -240,6 +236,7 @@
               <span class="battle-player-count" id="battlePlayerCount">1 singer</span>
             </div>
             <div class="battle-players" id="battlePlayers" aria-live="polite"></div>
+            <p class="battle-join-status" id="battleJoinStatus" aria-live="polite"></p>
           </div>
           <div class="player" id="player">
             <audio id="audioPlayer" controls preload="metadata" hidden></audio>
@@ -505,9 +502,20 @@
         player.append(playerName, playerStatus);
         list.appendChild(player);
       }
-      $("#hostLobbyStatus").textContent = state.readyPeers.size
-        ? state.readyPeers.size + (state.readyPeers.size === 1 ? " player is ready." : " players are ready.")
-        : "Share the room code or QR, then start when your players are ready.";
+      const playerCount = state.peers.size;
+      if (!playerCount) {
+        const waiting = document.createElement("li");
+        waiting.className = "lobby-empty-state";
+        waiting.textContent = "Waiting for players to join. Share the room code or QR invite.";
+        list.appendChild(waiting);
+        $("#hostLobbyStatus").textContent = "No players have joined yet. Keep this lobby open while they connect.";
+        return;
+      }
+      const readyCount = [...state.readyPeers].filter(id => state.peers.has(id)).length;
+      const notReadyCount = playerCount - readyCount;
+      $("#hostLobbyStatus").textContent = playerCount + (playerCount === 1 ? " player joined. " : " players joined. ") +
+        (readyCount ? readyCount + " ready. " : "") +
+        (notReadyCount ? notReadyCount + " waiting to join." : "Everyone is ready to sing.");
     }
 
     function status(text) {
@@ -699,21 +707,9 @@
       $("#battlePlayerCount").textContent = players.length + (players.length === 1 ? " singer" : " singers");
       const lineup = $("#battlePlayers");
       lineup.replaceChildren();
-      const seats = Math.max(3, players.length);
-      for (let index = 0; index < seats; index++) {
-        const player = players[index];
+      for (const player of players) {
         const card = document.createElement("article");
-        card.className = "battle-player" + (player?.isYou ? " is-you" : "");
-        if (!player) {
-          card.classList.add("is-open");
-          const title = document.createElement("strong");
-          title.textContent = "Open player seat";
-          const hint = document.createElement("span");
-          hint.textContent = "Invite another singer with the room code.";
-          card.append(title, hint);
-          lineup.appendChild(card);
-          continue;
-        }
+        card.className = "battle-player" + (player.isYou ? " is-you" : "");
         const top = document.createElement("div");
         top.className = "battle-player-top";
         const avatar = document.createElement("span");
@@ -727,7 +723,9 @@
         name.textContent = player.name || (player.isYou ? "You" : "Singer");
         const tag = document.createElement("div");
         tag.className = "battle-player-tag";
-        tag.textContent = player.isYou ? "You" : "Singer";
+        tag.textContent = player.isYou
+          ? state.role === "host" ? "Host" : state.ready ? "You · Ready" : "You · Waiting to join"
+          : state.readyPeers.has(player.id) ? "Ready to sing" : "Waiting to join";
         meta.append(name, tag);
         top.append(avatar, meta);
 
@@ -760,6 +758,15 @@
         track.appendChild(fill);
         card.append(top, scoreLine, track);
         lineup.appendChild(card);
+      }
+      const waitingStatus = $("#battleJoinStatus");
+      if (state.solo) {
+        waitingStatus.textContent = "Singing solo. Host a lobby to invite more players.";
+      } else if (!state.peers.size) {
+        waitingStatus.textContent = "Waiting for players to join. Share the room code or QR invite; more players can join at any time.";
+      } else {
+        waitingStatus.textContent = state.peers.size + (state.peers.size === 1 ? " other participant in the room. " : " other participants in the room. ") +
+          "More players can join at any time; share the room code or QR invite.";
       }
     }
 
