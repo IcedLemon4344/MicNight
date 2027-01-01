@@ -76,6 +76,10 @@
     .controls .danger { color:#8a2e25; }
     .mic-meter { display:flex; align-items:center; justify-content:center; gap:8px; width:min(280px,100%); margin:12px auto 0; color:var(--muted); font-size:12px; }
     .mic-meter progress { width:160px; height:10px; accent-color:var(--green); }
+    .camera-preview { width:min(560px,100%); margin:14px auto 0; }
+    .camera-preview[hidden] { display:none; }
+    .camera-preview video { display:block; width:100%; max-height:260px; aspect-ratio:16/9; object-fit:cover; border-radius:16px; background:#17241b; transform:scaleX(-1); }
+    .camera-note { margin:6px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }
     .player { width:min(560px,100%); margin:16px auto 0; }
     .player audio { width:100%; }
     .transport { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; }
@@ -258,8 +262,13 @@
           </div>
           <div class="controls">
             <button id="micButton">Enable microphone</button>
+            <button id="cameraButton">Turn on camera</button>
           </div>
           <label class="mic-meter" for="micLevel">Mic level <progress id="micLevel" max="100" value="0"></progress></label>
+          <figure class="camera-preview" id="cameraPreview" hidden>
+            <video id="cameraVideo" autoplay muted playsinline></video>
+            <figcaption class="camera-note" id="cameraStatus">Camera preview stays on this device. MicNight does not record or send video.</figcaption>
+          </figure>
           <div class="battle-controls" id="battleControls" hidden>
             <p class="soundcloud-note" id="battleScoreStatus" aria-live="polite">Enable on-device lyric scoring, then sing the MicNight demo lyrics. Recognition uses your browser’s local speech model; MicNight does not upload microphone audio.</p>
             <button class="secondary" id="lyricsScoreButton">Enable on-device lyric scoring</button>
@@ -305,7 +314,7 @@
   <script src="qrcode.min.js"></script>
   <script>
     const $ = (selector) => document.querySelector(selector);
-    const state = { room:"", participant:"", role:"", hostId:"", ready:false, joinApproved:false, joinRequests:new Map(), joinRequestTimers:new Map(), notificationRegistration:null, readyPeers:new Set(), mode:"karaoke", solo:false, channel:null, storageListener:null, peers:new Map(), started:false, timer:null, elapsed:0, audio:null, audioSource:"demo", mic:null, scores:{}, battleRound:null, lyricsRecognition:null, soundCloudPlaying:false, backingTimer:null, backingSource:null, fileUrl:null, soundCloudApiPromise:null, soundCloudWidget:null, soundCloudReadyTimer:null };
+    const state = { room:"", participant:"", role:"", hostId:"", ready:false, joinApproved:false, joinRequests:new Map(), joinRequestTimers:new Map(), notificationRegistration:null, readyPeers:new Set(), mode:"karaoke", solo:false, channel:null, storageListener:null, peers:new Map(), started:false, timer:null, elapsed:0, audio:null, audioSource:"demo", mic:null, camera:null, scores:{}, battleRound:null, lyricsRecognition:null, soundCloudPlaying:false, backingTimer:null, backingSource:null, fileUrl:null, soundCloudApiPromise:null, soundCloudWidget:null, soundCloudReadyTimer:null };
     const lyrics = [
       [0,"We made this night for everyone"],
       [8,"Step up close and sing it proud"],
@@ -401,6 +410,7 @@
 
     function returnToLobby() {
       broadcast({ type:"leave" });
+      stopCamera();
       clearJoinRequestTimers();
       if (state.channel) state.channel.close();
       if (state.storageListener) window.removeEventListener("storage", state.storageListener);
@@ -884,6 +894,48 @@
       }
     }
 
+    function stopCamera() {
+      if (state.camera) state.camera.getTracks().forEach(track => track.stop());
+      state.camera = null;
+      $("#cameraVideo").srcObject = null;
+      $("#cameraPreview").hidden = true;
+      $("#cameraButton").textContent = "Turn on camera";
+    }
+
+    async function toggleCamera() {
+      if (state.camera) {
+        stopCamera();
+        status("Camera turned off.");
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        status("Camera access is unavailable. Open MicNight over HTTPS in a supported browser.");
+        return;
+      }
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video:true, audio:false });
+        const video = $("#cameraVideo");
+        video.srcObject = stream;
+        await video.play();
+        state.camera = stream;
+        $("#cameraPreview").hidden = false;
+        $("#cameraButton").textContent = "Turn off camera";
+        status("Camera preview is on this device only. Video is not recorded or sent.");
+      } catch (error) {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        $("#cameraVideo").srcObject = null;
+        const message = error.name === "NotAllowedError" || error.name === "PermissionDeniedError"
+          ? "Camera permission was not granted. Allow camera access in your browser settings to use the preview."
+          : error.name === "NotFoundError" || error.name === "DevicesNotFoundError"
+            ? "No camera was found on this device."
+            : error.name === "NotReadableError" || error.name === "TrackStartError"
+              ? "The camera is busy or could not be started. Close other apps using it and try again."
+              : error.message || "The camera could not be started.";
+        status(message);
+      }
+    }
+
     function renderScores() {
       const players = [];
       if (state.participant) {
@@ -1210,6 +1262,7 @@
     $("#pauseSong").addEventListener("click", () => pauseSong());
     $("#stopSong").addEventListener("click", () => stopSong());
     $("#micButton").addEventListener("click", enableMic);
+    $("#cameraButton").addEventListener("click", toggleCamera);
     $("#lyricsScoreButton").addEventListener("click", toggleLyricsRecognition);
     $("#submitScore").addEventListener("click", () => {
       const score = Number($("#scoreRange").value);
@@ -1435,6 +1488,7 @@
       clearJoinRequestTimers();
       stopBackingTrack();
       if (state.mic) state.mic.stream.getTracks().forEach(track => track.stop());
+      if (state.camera) state.camera.getTracks().forEach(track => track.stop());
       if (state.fileUrl) URL.revokeObjectURL(state.fileUrl);
       if (state.channel) state.channel.close();
     });
