@@ -88,6 +88,9 @@
     .camera-lyrics-overlay strong { max-width:680px; margin-top:5px; font-size:clamp(22px,4vw,38px); line-height:1.15; text-wrap:balance; text-shadow:0 2px 8px #0008; }
     .camera-mode-hint { margin:0 auto 14px; color:var(--muted); font-size:13px; line-height:1.5; }
     .camera-mode-hint[hidden] { display:none; }
+    .camera-device-field { display:flex; align-items:center; justify-content:center; gap:8px; width:min(440px,100%); margin:10px auto 0; color:var(--muted); font-size:12px; font-weight:700; }
+    .camera-device-field[hidden] { display:none; }
+    .camera-device-field select { min-height:38px; min-width:0; max-width:100%; border:1px solid var(--line); border-radius:10px; padding:6px 10px; background:white; color:#17241b; }
     .camera-note { margin:6px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }
     .player { width:min(560px,100%); margin:16px auto 0; }
     .player audio { width:100%; }
@@ -247,7 +250,7 @@
             <button class="mode-tab" data-mode="camera">Camera karaoke</button>
             <button class="mode-tab" data-mode="battle">Battle</button>
           </div>
-          <p class="camera-mode-hint" id="cameraModeHint" hidden>Camera karaoke puts the lyrics over your live selfie view for a music-video-style performance. Turn on your camera when you’re ready.</p>
+          <p class="camera-mode-hint" id="cameraModeHint" hidden>Camera karaoke puts the lyrics over your live selfie view for a music-video-style performance. Turn on your camera, then choose the webcam you want from the camera menu.</p>
           <h2 class="song-title" id="songTitle">Keep on Jumping — Demo</h2>
           <div class="lyric-cue">
             <div class="lyric-cue-head"><span>Sing this line</span><span class="battle-round-badge" id="battleRoundBadge">Ready when you are</span></div>
@@ -275,6 +278,10 @@
             <button id="micButton">Enable microphone</button>
             <button id="cameraButton">Turn on camera</button>
           </div>
+          <label class="camera-device-field" id="cameraDeviceField" for="cameraDevice" hidden>
+            <span>Camera</span>
+            <select id="cameraDevice" aria-label="Choose camera device"></select>
+          </label>
           <label class="mic-meter" for="micLevel">Mic level <progress id="micLevel" max="100" value="0"></progress></label>
           <figure class="camera-preview" id="cameraPreview" hidden>
             <video id="cameraVideo" autoplay muted playsinline></video>
@@ -921,9 +928,54 @@
       state.camera = null;
       $("#cameraVideo").srcObject = null;
       $("#cameraPreview").hidden = true;
+      $("#cameraDeviceField").hidden = true;
       $("#stage").classList.remove("camera-live");
       $("#cameraButton").textContent = "Turn on camera";
       if (wasActive) status("Camera turned off.");
+    }
+
+    function cameraErrorMessage(error) {
+      if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
+        return "Camera permission was not granted. Allow camera access in your browser settings to use the preview.";
+      }
+      if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
+        return "No camera was found on this device.";
+      }
+      if (error.name === "NotReadableError" || error.name === "TrackStartError") {
+        return "The camera is busy or could not be started. Close other apps using it and try again.";
+      }
+      return error.message || "The camera could not be started.";
+    }
+
+    async function refreshCameraDevices(activeDeviceId) {
+      if (!navigator.mediaDevices.enumerateDevices) return null;
+      let cameras;
+      try {
+        cameras = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "videoinput");
+      } catch (error) {
+        return "Camera is on, but the device list could not be loaded: " + cameraErrorMessage(error);
+      }
+      const select = $("#cameraDevice");
+      select.replaceChildren();
+      const defaultOption = document.createElement("option");
+      defaultOption.value = "";
+      defaultOption.textContent = "System default camera";
+      select.appendChild(defaultOption);
+      cameras.forEach((camera, index) => {
+        const option = document.createElement("option");
+        option.value = camera.deviceId;
+        option.textContent = camera.label || "Camera " + (index + 1);
+        select.appendChild(option);
+      });
+      if (activeDeviceId && !cameras.some(camera => camera.deviceId === activeDeviceId)) {
+        const option = document.createElement("option");
+        option.value = activeDeviceId;
+        option.textContent = "Current camera";
+        select.appendChild(option);
+      }
+      select.value = activeDeviceId || "";
+      $("#cameraDeviceField").hidden = cameras.length < 2;
+      return null;
     }
 
     async function toggleCamera() {
@@ -936,28 +988,64 @@
         status("Camera access is unavailable. Open MicNight over HTTPS in a supported browser.");
         return;
       }
+      $("#cameraButton").disabled = true;
       let stream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video:true, audio:false });
+        const deviceId = $("#cameraDevice").value;
+        const videoConstraint = deviceId ? { deviceId:{ exact:deviceId } } : true;
+        stream = await navigator.mediaDevices.getUserMedia({ video:videoConstraint, audio:false });
         const video = $("#cameraVideo");
         video.srcObject = stream;
         await video.play();
         state.camera = stream;
         $("#cameraPreview").hidden = false;
+        const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId || deviceId;
+        const deviceListError = await refreshCameraDevices(activeDeviceId);
         $("#stage").classList.toggle("camera-live", state.mode === "camera");
         $("#cameraButton").textContent = "Turn off camera";
-        status("Camera preview is on this device only. Video is not recorded or sent.");
+        const selected = $("#cameraDevice").selectedOptions[0]?.textContent || "System default camera";
+        status(deviceListError || "Camera preview is on this device using " + selected + ". Video is not recorded or sent.");
       } catch (error) {
         if (stream) stream.getTracks().forEach(track => track.stop());
         $("#cameraVideo").srcObject = null;
-        const message = error.name === "NotAllowedError" || error.name === "PermissionDeniedError"
-          ? "Camera permission was not granted. Allow camera access in your browser settings to use the preview."
-          : error.name === "NotFoundError" || error.name === "DevicesNotFoundError"
-            ? "No camera was found on this device."
-            : error.name === "NotReadableError" || error.name === "TrackStartError"
-              ? "The camera is busy or could not be started. Close other apps using it and try again."
-              : error.message || "The camera could not be started.";
-        status(message);
+        status(cameraErrorMessage(error));
+      } finally {
+        $("#cameraButton").disabled = false;
+      }
+    }
+
+    async function changeCameraDevice() {
+      if (!state.camera) return;
+      const deviceId = $("#cameraDevice").value;
+      const previousStream = state.camera;
+      previousStream.getTracks().forEach(track => track.stop());
+      state.camera = null;
+      $("#cameraVideo").srcObject = null;
+      $("#cameraButton").disabled = true;
+      $("#cameraDevice").disabled = true;
+      let stream;
+      try {
+        const videoConstraint = deviceId ? { deviceId:{ exact:deviceId } } : true;
+        stream = await navigator.mediaDevices.getUserMedia({ video:videoConstraint, audio:false });
+        const video = $("#cameraVideo");
+        video.srcObject = stream;
+        await video.play();
+        state.camera = stream;
+        const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId || deviceId;
+        const deviceListError = await refreshCameraDevices(activeDeviceId);
+        $("#stage").classList.toggle("camera-live", state.mode === "camera");
+        const selected = $("#cameraDevice").selectedOptions[0]?.textContent || "System default camera";
+        status(deviceListError || "Using " + selected + ". Camera video stays on this device and is not recorded or sent.");
+      } catch (error) {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        $("#cameraVideo").srcObject = null;
+        $("#cameraPreview").hidden = true;
+        $("#stage").classList.remove("camera-live");
+        $("#cameraButton").textContent = "Turn on camera";
+        status(cameraErrorMessage(error));
+      } finally {
+        $("#cameraButton").disabled = false;
+        $("#cameraDevice").disabled = false;
       }
     }
 
@@ -1288,6 +1376,7 @@
     $("#stopSong").addEventListener("click", () => stopSong());
     $("#micButton").addEventListener("click", enableMic);
     $("#cameraButton").addEventListener("click", toggleCamera);
+    $("#cameraDevice").addEventListener("change", changeCameraDevice);
     $("#lyricsScoreButton").addEventListener("click", toggleLyricsRecognition);
     $("#submitScore").addEventListener("click", () => {
       const score = Number($("#scoreRange").value);
