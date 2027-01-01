@@ -39,6 +39,9 @@
     .lobby-players { display:grid; gap:8px; margin:12px 0; padding:0; list-style:none; }
     .lobby-player { display:flex; justify-content:space-between; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:14px; background:white; }
     .lobby-player-status { color:var(--muted); font-size:12px; }
+    .join-request-actions { display:flex; flex-wrap:wrap; gap:6px; }
+    .join-request-actions button { min-height:34px; padding:0 10px; border-radius:999px; border:1px solid var(--green); background:white; color:var(--green); font-size:12px; font-weight:750; }
+    .join-request-actions .approve-join { background:var(--green); color:white; }
     .lobby-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
     .lobby-note { color:var(--muted); font-size:13px; line-height:1.6; }
     .primary,.secondary { min-height:46px; border-radius:999px; border:1px solid var(--green); font-weight:750; }
@@ -181,7 +184,11 @@
           </div>
           <h3>Players in this lobby</h3>
           <ul class="lobby-players" id="hostPlayerList" aria-live="polite"></ul>
+          <h3>Join requests</h3>
+          <ul class="lobby-players" id="hostJoinRequests" aria-live="polite"></ul>
           <p class="lobby-note" id="hostLobbyStatus">Share the room code or QR, then start when your players are ready.</p>
+          <p class="lobby-note" id="notificationStatus">Device notifications alert you if a join request waits 3 seconds for approval.</p>
+          <button class="secondary" id="enableJoinNotifications" type="button">Enable device notifications</button>
           <div class="lobby-actions">
             <button class="primary" id="startRoom">Start karaoke</button>
             <button class="secondary" id="copyLobbyInvite">Copy invite</button>
@@ -198,7 +205,7 @@
 
     <section class="role-lobby panel" id="playerLobby" hidden>
       <div class="lobby-heading">
-        <div><p class="eyebrow">Player lobby</p><h2>You’re in the room</h2></div>
+        <div><p class="eyebrow">Player lobby</p><h2 id="playerLobbyTitle">Waiting for approval</h2></div>
         <span class="participants" id="playerLobbyCount">Connecting…</span>
       </div>
       <p>Room <strong class="room-code" id="playerLobbyCode"></strong></p>
@@ -206,9 +213,9 @@
         <label for="playerName">Your display name</label>
         <input id="playerName" maxlength="24" placeholder="Room participant" autocomplete="nickname">
       </div>
-      <p class="lobby-note" id="playerLobbyStatus">Choose a name and let the host know you’re ready. The host starts the karaoke session.</p>
+      <p class="lobby-note" id="playerLobbyStatus">Requesting host approval to join this room.</p>
       <div class="lobby-actions">
-        <button class="primary" id="playerReady">I’m ready</button>
+        <button class="primary" id="playerReady" disabled>Waiting for approval...</button>
         <button class="secondary" id="cancelPlayerLobby">Leave lobby</button>
       </div>
       <p class="lobby-note">Room visibility is limited to tabs on the same browser and device in this static version. Microphone access is only requested when you enable it in the session.</p>
@@ -218,6 +225,7 @@
       <div class="room-header">
         <div><span class="eyebrow" id="roomRoleLabel">Current room</span><div class="room-code" id="roomCode"></div></div>
         <div class="participants" id="participants">1 participant</div>
+        <button class="secondary" id="openHostLobby" type="button" hidden>Review join requests</button>
       </div>
       <div class="stage-grid" id="stageGrid">
         <div class="stage panel" id="stage">
@@ -297,7 +305,7 @@
   <script src="qrcode.min.js"></script>
   <script>
     const $ = (selector) => document.querySelector(selector);
-    const state = { room:"", participant:"", role:"", hostId:"", ready:false, readyPeers:new Set(), mode:"karaoke", solo:false, channel:null, storageListener:null, peers:new Map(), started:false, timer:null, elapsed:0, audio:null, audioSource:"demo", mic:null, scores:{}, battleRound:null, lyricsRecognition:null, soundCloudPlaying:false, backingTimer:null, backingSource:null, fileUrl:null, soundCloudApiPromise:null, soundCloudWidget:null, soundCloudReadyTimer:null };
+    const state = { room:"", participant:"", role:"", hostId:"", ready:false, joinApproved:false, joinRequests:new Map(), joinRequestTimers:new Map(), notificationRegistration:null, readyPeers:new Set(), mode:"karaoke", solo:false, channel:null, storageListener:null, peers:new Map(), started:false, timer:null, elapsed:0, audio:null, audioSource:"demo", mic:null, scores:{}, battleRound:null, lyricsRecognition:null, soundCloudPlaying:false, backingTimer:null, backingSource:null, fileUrl:null, soundCloudApiPromise:null, soundCloudWidget:null, soundCloudReadyTimer:null };
     const lyrics = [
       [0,"We made this night for everyone"],
       [8,"Step up close and sing it proud"],
@@ -333,6 +341,7 @@
       state.role = role;
       state.solo = solo;
       state.participant = randomParticipant();
+      state.joinApproved = role !== "player";
       $("#singerName").value = role === "host" ? $("#hostName").value.trim() : $("#playerName").value.trim();
       state.hostId = "";
       state.ready = false;
@@ -360,11 +369,13 @@
     function enterRoom(room) {
       if (!initializeRoom(room, "player")) return;
       $("#playerLobbyCode").textContent = state.room;
-      $("#playerLobbyStatus").textContent = "Choose a name and let the host know you’re ready. The host starts the karaoke session.";
-      $("#playerReady").disabled = false;
+      $("#playerLobbyTitle").textContent = "Waiting for approval";
+      $("#playerLobbyStatus").textContent = "Request sent. Waiting for the host to approve you.";
+      $("#playerReady").textContent = "Waiting for approval...";
+      $("#playerReady").disabled = true;
       showScreen("player");
       renderScores();
-      broadcast({ type:"join", name:$("#playerName").value.trim() || "Room participant", role:"player" });
+      broadcast({ type:"join-request", name:$("#playerName").value.trim() || "Room participant" });
       renderQr();
     }
 
@@ -373,17 +384,24 @@
       $("#hostLobbyCode").textContent = state.room;
       renderHostLobby();
       showScreen("host");
+      requestDeviceNotifications();
     }
 
     function startRoomSession() {
+      if (state.role === "host" && state.joinRequests.size) {
+        $("#hostLobbyStatus").textContent = "Approve or deny all join requests before starting.";
+        return;
+      }
       if (state.role === "host" && !state.solo) broadcast({ type:"begin" });
       $("#roomRoleLabel").textContent = state.solo ? "Current session" : state.role === "host" ? "Host session" : "Player session";
       showScreen("room");
+      updateHostLobbyButton();
       status(state.solo ? "Solo session ready. Your session stays on this device." : "Karaoke session started. Microphone and audio stay on your device.");
     }
 
     function returnToLobby() {
       broadcast({ type:"leave" });
+      clearJoinRequestTimers();
       if (state.channel) state.channel.close();
       if (state.storageListener) window.removeEventListener("storage", state.storageListener);
       state.channel = null;
@@ -394,6 +412,8 @@
       state.peers.clear();
       state.readyPeers.clear();
       state.ready = false;
+      state.joinApproved = false;
+      state.joinRequests.clear();
       history.replaceState({}, "", location.pathname);
       showScreen("home");
     }
@@ -425,8 +445,134 @@
       } catch {}
     }
 
+    async function requestDeviceNotifications() {
+      const button = $("#enableJoinNotifications");
+      if (!("Notification" in window)) {
+        $("#notificationStatus").textContent = "This browser does not support device notifications.";
+        button.hidden = true;
+        return;
+      }
+      try {
+        const permission = Notification.permission === "default"
+          ? await Notification.requestPermission()
+          : Notification.permission;
+        if (permission !== "granted") {
+          $("#notificationStatus").textContent = permission === "denied"
+            ? "Notifications are blocked. Allow them in this site's browser settings to get join alerts."
+            : "Notifications were not enabled. You can enable them here to get join alerts.";
+          button.hidden = false;
+          return;
+        }
+        if ("serviceWorker" in navigator) {
+          state.notificationRegistration = await navigator.serviceWorker.register("sw.js");
+          await navigator.serviceWorker.ready;
+        }
+        $("#notificationStatus").textContent = "Device alerts are on. A pending join request triggers an alert after 3 seconds.";
+        button.hidden = true;
+      } catch (error) {
+        $("#notificationStatus").textContent = "Device notifications could not be enabled: " + error.message;
+        button.hidden = false;
+      }
+    }
+
+    function clearJoinRequestTimer(participant) {
+      const timer = state.joinRequestTimers.get(participant);
+      if (timer) clearTimeout(timer);
+      state.joinRequestTimers.delete(participant);
+    }
+
+    function clearJoinRequestTimers() {
+      for (const timer of state.joinRequestTimers.values()) clearTimeout(timer);
+      state.joinRequestTimers.clear();
+    }
+
+    async function notifyHostOfJoinRequest(participant) {
+      const request = state.joinRequests.get(participant);
+      if (!request || request.notified) return;
+      request.notified = true;
+      const message = request.name + " is waiting for approval to join room " + state.room + ".";
+      $("#hostLobbyStatus").textContent = message;
+      if (!("Notification" in window) || Notification.permission !== "granted") {
+        $("#notificationStatus").textContent = "A player is waiting, but device notifications are not enabled.";
+        return;
+      }
+      try {
+        if ("serviceWorker" in navigator) {
+          const registration = state.notificationRegistration || await navigator.serviceWorker.ready;
+          if (registration) {
+            await registration.showNotification("MicNight join request", {
+              body:message,
+              tag:"micnight-join-" + state.room + "-" + participant,
+              data:{ room:state.room, participant }
+            });
+            return;
+          }
+        }
+        new Notification("MicNight join request", { body:message, tag:"micnight-join-" + state.room + "-" + participant });
+      } catch (error) {
+        $("#notificationStatus").textContent = "A player is waiting. Device alert failed: " + error.message;
+      }
+    }
+
+    function approveJoin(participant) {
+      const request = state.joinRequests.get(participant);
+      if (!request) return;
+      clearJoinRequestTimer(participant);
+      state.joinRequests.delete(participant);
+      state.peers.set(participant, request.name);
+      broadcast({ type:"join-response", recipient:participant, approved:true, hostName:$("#singerName").value.trim() || "Host" });
+      renderHostLobby();
+      updateParticipants();
+    }
+
+    function denyJoin(participant) {
+      if (!state.joinRequests.has(participant)) return;
+      clearJoinRequestTimer(participant);
+      state.joinRequests.delete(participant);
+      broadcast({ type:"join-response", recipient:participant, approved:false });
+      renderHostLobby();
+    }
+
     function receive(message) {
       if (!message || message.sender === state.participant) return;
+      if (message.type === "join-request") {
+        if (state.role !== "host" || state.peers.has(message.sender)) return;
+        const request = state.joinRequests.get(message.sender);
+        if (request) {
+          request.name = message.name || request.name;
+        } else {
+          state.joinRequests.set(message.sender, { name:message.name || "Room participant", notified:false });
+          state.joinRequestTimers.set(message.sender, setTimeout(() => notifyHostOfJoinRequest(message.sender), 3000));
+        }
+        broadcast({ type:"presence", name:$("#singerName").value.trim() || "Host", role:"host" });
+        renderHostLobby();
+        updateHostLobbyButton();
+        return;
+      }
+      if (message.type === "join-response") {
+        if (state.role !== "player" || message.recipient !== state.participant || message.sender !== state.hostId) return;
+        state.hostId = message.sender;
+        if (message.approved) {
+          state.joinApproved = true;
+          state.peers.set(message.sender, message.hostName || "Host");
+          $("#playerLobbyTitle").textContent = "You’re in the room";
+          $("#playerLobbyStatus").textContent = "The host approved your request. Mark yourself ready to join the singers.";
+          $("#playerReady").textContent = "I’m ready";
+          $("#playerReady").disabled = false;
+          broadcast({ type:"join", name:$("#playerName").value.trim() || "Room participant", role:"player" });
+        } else {
+          state.joinApproved = false;
+          $("#playerLobbyTitle").textContent = "Request declined";
+          $("#playerLobbyStatus").textContent = "The host declined this request. You can ask to join again.";
+          $("#playerReady").textContent = "Request to join again";
+          $("#playerReady").disabled = false;
+        }
+        updateParticipants();
+        return;
+      }
+      if (state.role === "player" && !state.joinApproved &&
+          !(message.type === "presence" && message.role === "host") && message.type !== "leave") return;
+      if (state.role === "host" && !state.peers.has(message.sender) && message.type !== "leave") return;
       if (message.type === "join") {
         state.peers.set(message.sender, message.name || "Room participant");
         updateParticipants();
@@ -441,6 +587,8 @@
       } else if (message.type === "leave") {
         state.peers.delete(message.sender);
         state.readyPeers.delete(message.sender);
+        state.joinRequests.delete(message.sender);
+        clearJoinRequestTimer(message.sender);
         if (message.sender === state.hostId) {
           state.hostId = "";
           if (state.role === "player" && !$("#playerLobby").hidden) {
@@ -448,7 +596,7 @@
           }
         }
         updateParticipants();
-      } else if (message.type === "begin" && state.role === "player") {
+      } else if (message.type === "begin" && state.role === "player" && state.joinApproved) {
         startRoomSession();
       } else if (message.type === "mode") {
         if (message.mode === "karaoke" || message.mode === "battle") setMode(message.mode, false);
@@ -473,9 +621,22 @@
       const count = 1 + state.peers.size;
       $("#participants").textContent = count + (count === 1 ? " participant" : " participants");
       $("#hostLobbyCount").textContent = count + (count === 1 ? " participant" : " participants");
-      $("#playerLobbyCount").textContent = state.hostId ? "Host connected" : "Waiting for host";
+      $("#playerLobbyCount").textContent = state.role === "player" && !state.joinApproved
+        ? "Waiting for approval"
+        : state.hostId ? "Host connected" : "Waiting for host";
       if (state.role === "host") renderHostLobby();
       renderScores();
+      updateHostLobbyButton();
+    }
+
+    function updateHostLobbyButton() {
+      const button = $("#openHostLobby");
+      const inSession = !$("#room").hidden;
+      button.hidden = state.role !== "host" || !inSession;
+      button.textContent = state.joinRequests.size
+        ? "Review join requests (" + state.joinRequests.size + ")"
+        : "Host lobby";
+      if (state.role === "host") $("#startRoom").disabled = state.joinRequests.size > 0;
     }
 
     function renderHostLobby() {
@@ -503,19 +664,50 @@
         list.appendChild(player);
       }
       const playerCount = state.peers.size;
-      if (!playerCount) {
+      if (!playerCount && !state.joinRequests.size) {
         const waiting = document.createElement("li");
         waiting.className = "lobby-empty-state";
-        waiting.textContent = "Waiting for players to join. Share the room code or QR invite.";
+        waiting.textContent = "No join requests yet. Waiting for players to join.";
         list.appendChild(waiting);
-        $("#hostLobbyStatus").textContent = "No players have joined yet. Keep this lobby open while they connect.";
-        return;
+      }
+      const requestList = $("#hostJoinRequests");
+      requestList.replaceChildren();
+      for (const [id, request] of state.joinRequests) {
+        const row = document.createElement("li");
+        row.className = "lobby-player";
+        const label = document.createElement("strong");
+        label.textContent = request.name;
+        const actions = document.createElement("span");
+        actions.className = "join-request-actions";
+        for (const [action, text] of [["approve", "Approve"], ["deny", "Deny"]]) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.action = action;
+          button.dataset.participant = id;
+          button.textContent = text;
+          if (action === "approve") button.classList.add("approve-join");
+          actions.appendChild(button);
+        }
+        row.append(label, actions);
+        requestList.appendChild(row);
+      }
+      if (!state.joinRequests.size) {
+        const empty = document.createElement("li");
+        empty.className = "lobby-empty-state";
+        empty.textContent = "No join requests waiting for approval.";
+        requestList.appendChild(empty);
       }
       const readyCount = [...state.readyPeers].filter(id => state.peers.has(id)).length;
       const notReadyCount = playerCount - readyCount;
-      $("#hostLobbyStatus").textContent = playerCount + (playerCount === 1 ? " player joined. " : " players joined. ") +
+      const statusParts = [];
+      if (!playerCount) statusParts.push("No players have been approved yet.");
+      else statusParts.push(playerCount + (playerCount === 1 ? " player joined. " : " players joined. ") +
         (readyCount ? readyCount + " ready. " : "") +
-        (notReadyCount ? notReadyCount + " waiting to join." : "Everyone is ready to sing.");
+        (notReadyCount ? notReadyCount + " waiting to join." : "Everyone is ready to sing."));
+      if (state.joinRequests.size) statusParts.push(state.joinRequests.size + (state.joinRequests.size === 1 ? " join request awaiting approval." : " join requests awaiting approval."));
+      if (!playerCount && state.joinRequests.size) statusParts[0] += " Review requests before starting.";
+      $("#hostLobbyStatus").textContent = statusParts.join(" ");
+      updateHostLobbyButton();
     }
 
     function status(text) {
@@ -955,15 +1147,34 @@
     $("#joinRoom").addEventListener("click", () => enterRoom($("#roomInput").value));
     $("#roomInput").addEventListener("input", event => event.target.value = event.target.value.toUpperCase().replace(/[^A-Z2-9]/g,""));
     $("#startRoom").addEventListener("click", startRoomSession);
+    $("#openHostLobby").addEventListener("click", () => {
+      renderHostLobby();
+      showScreen("host");
+    });
     $("#cancelHostLobby").addEventListener("click", returnToLobby);
     $("#cancelPlayerLobby").addEventListener("click", returnToLobby);
     $("#playerReady").addEventListener("click", () => {
+      if (!state.joinApproved) {
+        $("#playerLobbyTitle").textContent = "Waiting for approval";
+        $("#playerReady").disabled = true;
+        $("#playerReady").textContent = "Waiting for approval...";
+        $("#playerLobbyStatus").textContent = "Request sent. Waiting for the host to approve you.";
+        broadcast({ type:"join-request", name:$("#playerName").value.trim() || "Room participant" });
+        return;
+      }
       state.ready = true;
       $("#singerName").value = $("#playerName").value.trim() || "Room participant";
       $("#playerReady").disabled = true;
       $("#playerLobbyStatus").textContent = "You’re marked ready. Waiting for the host to start.";
       broadcast({ type:"presence", name:$("#singerName").value, role:"player" });
       broadcast({ type:"ready" });
+    });
+    $("#enableJoinNotifications").addEventListener("click", requestDeviceNotifications);
+    $("#hostJoinRequests").addEventListener("click", event => {
+      const button = event.target.closest("button[data-action][data-participant]");
+      if (!button) return;
+      if (button.dataset.action === "approve") approveJoin(button.dataset.participant);
+      else if (button.dataset.action === "deny") denyJoin(button.dataset.participant);
     });
     $("#hostName").addEventListener("change", () => {
       $("#singerName").value = $("#hostName").value.trim() || "Host";
@@ -972,7 +1183,11 @@
     });
     $("#playerName").addEventListener("change", () => {
       $("#singerName").value = $("#playerName").value.trim() || "Room participant";
-      if (state.room) broadcast({ type:"presence", name:$("#singerName").value, role:"player" });
+      if (state.room && !state.joinApproved) {
+        broadcast({ type:"join-request", name:$("#singerName").value });
+      } else if (state.room) {
+        broadcast({ type:"presence", name:$("#singerName").value, role:"player" });
+      }
     });
     $("#copyLobbyInvite").addEventListener("click", async () => {
       try {
@@ -1217,6 +1432,7 @@
     $("#audioPlayer").addEventListener("ended", () => stopSong());
     window.addEventListener("beforeunload", () => {
       if (state.room && !state.solo) broadcast({ type:"leave" });
+      clearJoinRequestTimers();
       stopBackingTrack();
       if (state.mic) state.mic.stream.getTracks().forEach(track => track.stop());
       if (state.fileUrl) URL.revokeObjectURL(state.fileUrl);
